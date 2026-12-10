@@ -16,7 +16,7 @@ from pandas import DataFrame
 # pyright: reportUnusedExpression=false
 
 if TYPE_CHECKING:
-    from typing import KeysView, Literal, ValuesView
+    from typing import KeysView, Literal, ValuesView, Any
 
     from dag_modelling.core.meta_node import MetaNode
     from numpy.typing import NDArray
@@ -139,6 +139,10 @@ class model_dayabay:
     _frozen_nodes : dict[str, tuple]
         storage with nodes, which are being fixed at their values and
         require manual intervention in order to be recalculated.
+    _is_central_changeable : bool, default=False
+        Option to turn on randomization of central values of constrained
+        parameters. Determined by `_mc_parameters_mode`:
+        True if _mc_parameters_mode == "central" else False
     """
 
     __slots__ = (
@@ -156,6 +160,7 @@ class model_dayabay:
         "_covariance_groups",
         "_pull_groups",
         "_mc_parameters",
+        "_mc_parameters_mode",
         "_is_absolute_efficiency_fixed",
         "_is_global_normalization_fixed",
         "_arrays_dict",
@@ -165,6 +170,7 @@ class model_dayabay:
         "_process_labels",
         "_covariance_matrix",
         "_frozen_nodes",
+        "_is_central_changeable",
         "_random_generator",
     )
 
@@ -218,6 +224,7 @@ class model_dayabay:
         ]
     ]
     _mc_parameters: Sequence | ValuesView
+    _mc_parameters_mode: Literal["value", "central"]
     _is_absolute_efficiency_fixed: bool
     _is_global_normalization_fixed: bool
     _source_type: Literal["tsv", "hdf5", "root", "npz"]
@@ -287,6 +294,7 @@ class model_dayabay:
             ]
         ] = [],
         mc_parameters: Sequence | ValuesView = [],
+        mc_parameters_mode: Literal["value", "central"] = "value",
         is_absolute_efficiency_fixed: bool = True,
         is_global_normalization_fixed: bool = True,
     ):
@@ -395,6 +403,8 @@ class model_dayabay:
         self._covariance_groups = covariance_groups
         self._pull_groups = pull_groups
         self._mc_parameters = mc_parameters
+        self._mc_parameters_mode = mc_parameters_mode
+        self._is_central_changeable = mc_parameters_mode == "central"
 
         from .tools.validate_load_array import validate_load_array
 
@@ -808,6 +818,8 @@ class model_dayabay:
         #     + closes the files upon the exit of the context.
         self.graph = Graph(close_on_exit=self._close, strict=self._strict)
 
+        load_parameters_kwargs: dict[str, Any] = {"is_central_changeable": self._is_central_changeable}
+
         with self.graph, storage, FileReader:
             # Load all the parameters, necessary for the model. The parameters are divided into
             # three lists:
@@ -877,20 +889,24 @@ class model_dayabay:
             load_parameters(
                 path="survival_probability",
                 load=cfg_file_mapping["parameters.survival_probability"],
+                **load_parameters_kwargs,
             )
 
             load_parameters(
                 path="survival_probability",
                 load=cfg_file_mapping["parameters.survival_probability_solar"],
                 joint_nuisance=True,
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="survival_probability",
                 load=cfg_file_mapping["parameters.survival_probability_constants"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="survival_probability",
                 load=cfg_file_mapping["parameters.survival_probability_damping"],
+                **load_parameters_kwargs,
             )
 
             # The parameters are located in "parameters.survival_probability" folder as defined by
@@ -917,8 +933,8 @@ class model_dayabay:
             # Load fixed parameters for Inverse Beta Decay (IBD) cross section:
             # - particle masses and lifetimes.
             # - constants for Vogel-Beacom IBD cross section.
-            load_parameters(path="ibd", load=cfg_file_mapping["parameters.pdg_constants"])
-            load_parameters(path="ibd.csc", load=cfg_file_mapping["parameters.ibd_constants"])
+            load_parameters(path="ibd", load=cfg_file_mapping["parameters.pdg_constants"], **load_parameters_kwargs)
+            load_parameters(path="ibd.csc", load=cfg_file_mapping["parameters.ibd_constants"], **load_parameters_kwargs)
 
             # Load the conversion constants from metric to natural units:
             # - reactor thermal power.
@@ -927,12 +943,14 @@ class model_dayabay:
             # maybe 1, 1/3 and π, defined within the code. All the numbers are read based on the
             # configuration files.
             load_parameters(
-                path="conversion", load=cfg_file_mapping["parameters.conversion_thermal_power"]
+                path="conversion", load=cfg_file_mapping["parameters.conversion_thermal_power"],
+                **load_parameters_kwargs,
             )
 
             load_parameters(
                 path="conversion",
                 load=cfg_file_mapping["parameters.conversion_survival_probability"],
+                **load_parameters_kwargs,
             )
 
             # Load constants: number of neutrinos above IBD threshold released per fission for each
@@ -942,11 +960,12 @@ class model_dayabay:
             # threshold is used. These numbers will be used to switch from total neutrino rate to
             # average fission rates per isotope, so any antineutrino spectra may be used as input.
             load_parameters(
-                path="reactor", load=cfg_file_mapping["parameters.antineutrinos_per_fission"]
+                path="reactor", load=cfg_file_mapping["parameters.antineutrinos_per_fission"],
+                **load_parameters_kwargs,
             )
 
             # Load reactor-detector baselines
-            load_parameters(load=cfg_file_mapping["parameters.baselines"])
+            load_parameters(load=cfg_file_mapping["parameters.baselines"], **load_parameters_kwargs)
 
             # IBD and detector normalization parameters:
             # - free global IBD normalization factor.
@@ -957,15 +976,19 @@ class model_dayabay:
                 path="detector",
                 load=cfg_file_mapping["parameters.detector_normalization"],
                 state="fixed" if self._is_global_normalization_fixed else "variable",
+                **load_parameters_kwargs,
             )
             load_parameters(
-                path="detector", load=cfg_file_mapping["parameters.detector_efficiency"]
+                path="detector", load=cfg_file_mapping["parameters.detector_efficiency"],
+                **load_parameters_kwargs,
             )
             load_parameters(
-                path="detector", load=cfg_file_mapping["parameters.detector_n_protons_nominal"]
+                path="detector", load=cfg_file_mapping["parameters.detector_n_protons_nominal"],
+                **load_parameters_kwargs,
             )
             load_parameters(
-                path="detector", load=cfg_file_mapping["parameters.detector_n_protons_correction"]
+                path="detector", load=cfg_file_mapping["parameters.detector_n_protons_correction"],
+                **load_parameters_kwargs,
             )
 
             # Detector energy scale parameters:
@@ -974,16 +997,21 @@ class model_dayabay:
             #   parameters.
             # - constrained uncorrelated between detectors energy distortion related to Inner
             #   Acrylic Vessel.
-            load_parameters(path="detector", load=cfg_file_mapping["parameters.detector_eres"])
+            load_parameters(
+                path="detector", load=cfg_file_mapping["parameters.detector_eres"],
+                **load_parameters_kwargs,
+            )
             load_parameters(
                 path="detector",
                 load=cfg_file_mapping["parameters.detector_lsnl"],
                 replicate=index["lsnl_nuisance"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="detector",
                 load=cfg_file_mapping["parameters.detector_iav_offdiag_scale"],
                 replicate=index["detector"],
+                **load_parameters_kwargs,
             )
             # Here we use `replicate` argument and pass a list of values. The parameters are
             # replicated for each index value. So 4 parameters for LSNL are created and 8 parameters
@@ -1005,6 +1033,7 @@ class model_dayabay:
                     ("pargroup", "par", "detector"),
                     ("pargroup", "detector", "par"),
                 ),
+                **load_parameters_kwargs,
             )
 
             # Absolute correlated between detectors efficiency factor
@@ -1012,6 +1041,7 @@ class model_dayabay:
                 path="detector",
                 load=cfg_file_mapping["parameters.detector_absolute"],
                 state="fixed" if self._is_absolute_efficiency_fixed else "variable",
+                **load_parameters_kwargs,
             )
             # By default extra index is appended at the end of the key (path). A `keys_order`
             # argument is used to change the order of the keys from group.par.detector to
@@ -1027,28 +1057,34 @@ class model_dayabay:
             load_parameters(
                 path="reactor",
                 load=cfg_file_mapping["parameters.reactor_thermal_power_nominal"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="reactor",
                 load=cfg_file_mapping["parameters.reactor_thermal_power_uncertainty"],
                 replicate=index["reactor"],
+                **load_parameters_kwargs,
             )
             load_parameters(
-                path="reactor", load=cfg_file_mapping["parameters.reactor_energy_per_fission"]
+                path="reactor", load=cfg_file_mapping["parameters.reactor_energy_per_fission"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="reactor",
                 load=cfg_file_mapping["parameters.reactor_fission_fractions"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="reactor",
                 load=cfg_file_mapping["parameters.reactor_snf"],
                 replicate=index["reactor"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="reactor",
                 load=cfg_file_mapping["parameters.reactor_nonequilibrium_correction"],
                 replicate=combinations["reactor.isotope_neq"],
+                **load_parameters_kwargs,
             )
             # The nominal thermal power is replicated for each reactor, making its
             # uncertainty uncorrelated. Energy per fission (and fission fractions) has
@@ -1071,6 +1107,7 @@ class model_dayabay:
                     ("par", "isotope", "reactor"),
                     ("par", "reactor", "isotope"),
                 ),
+                **load_parameters_kwargs,
             )
 
             # Finally the constrained background rates are loaded. They include the
@@ -1080,24 +1117,29 @@ class model_dayabay:
                 path="background.rate_scale",
                 load=cfg_file_mapping["parameters.background_rate_scale_accidentals"],
                 replicate=combinations["period.detector"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="background.rate",
                 load=cfg_file_mapping["parameters.background_rates_uncorrelated"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="background.rate",
                 load=cfg_file_mapping["parameters.background_rates_correlated"],
                 sigma_visible=True,
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="background.uncertainty_scale",
                 load=cfg_file_mapping["parameters.background_rate_uncertainty_scale_amc"],
+                **load_parameters_kwargs,
             )
             load_parameters(
                 path="background.uncertainty_scale_by_site",
                 load=cfg_file_mapping["parameters.background_rate_uncertainty_scale_site"],
                 replicate=combinations["site.period"],
+                **load_parameters_kwargs,
             )
 
             # Additionally a few constants are provided.
@@ -1849,6 +1891,7 @@ class model_dayabay:
                     labels=f"Edge {{i:02d}} ({{value:.2f}} MeV) uncorrelated {index_names[isotope]} spectrum correction",
                     disable_last_one=False,  # True for the constant interpolation, last edge is unused
                     hide_nodes=True,
+                    is_central_changeable=self._is_central_changeable,
                 )
 
             # Create a single nuisance parameter for the correlated uncertainty
@@ -1859,6 +1902,7 @@ class model_dayabay:
                 state="variable",
                 parameters={"corr": (0.0, 1.0)},
                 labels={"corr": "Correlated ν̅ spectrum shape correction"},
+                **load_parameters_kwargs,
             )
 
             # Concatenate a set of variables into an array for each isotope. When the
@@ -3118,9 +3162,10 @@ class model_dayabay:
 
             # Here we filtering parameters that would be used in MC sampling
             list_parameters_nuisance_normalized = []
+            parameters_normalized = parameters["central_current_normalized"] if self._is_central_changeable else parameters_nuisance_normalized
             for mc_parameter_prefix in self._mc_parameters:
                 list_parameters_nuisance_normalized.extend([
-                    parameter for parname, parameter in parameters_nuisance_normalized.walkjoineditems()
+                    parameter for parname, parameter in parameters_normalized.walkjoineditems()
                     if parname.startswith(mc_parameter_prefix)
                 ])
             npars_nuisance = len(list_parameters_nuisance_normalized)
@@ -3752,7 +3797,7 @@ class model_dayabay:
         if mc_statistics:
             self.storage.get_value("nodes.data.pseudo.self").next_sample()
 
-        if mc_parameters:
+        if mc_parameters and not self._is_central_changeable:
             self.storage.get_value("nodes.mc.parameters.toymc").reset()
             self.storage.get_value("nodes.mc.parameters.inputs").touch()
 
