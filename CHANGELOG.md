@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [0.9.0] - 2026-12-10
+## [0.9.1] - 2026-12-10
 
 - feature: add two option of variation parameters via `mc_parameters_mode`: `central` (change
   `central` of parameter, do not change model observation) and `value` (change current value
